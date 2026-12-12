@@ -15,12 +15,11 @@ export async function GET() {
     .limit(1)
     .single();
 
- if (error || !event) {
-  return NextResponse.json(
-    { error: 'No hay evento configurado.', detail: error?.message || 'Sin fila' },
-    { status: 404 }
-  );
-}
+  if (error || !event) {
+    return NextResponse.json(
+      { error: 'No hay evento configurado.', detail: error?.message || 'Sin fila' },
+      { status: 404 }
+    );
   }
 
   return NextResponse.json({ event });
