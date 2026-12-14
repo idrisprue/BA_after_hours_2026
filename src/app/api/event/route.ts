@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
 
     const { data: regs } = await supabase
       .from('beverage_registrations')
-      .select('id, beverage_id, session_id, phase, created_at')
+      .select('id, beverage_id, session_id, phase, created_at, user_name, user_emoji')
       .eq('event_id', event.id)
       .eq('is_simulation', isSimulation)
       .eq('status', 'active')
@@ -52,12 +52,16 @@ export async function GET(req: NextRequest) {
     const bevMap = new Map((beverages ?? []).map((b) => [b.id, b]));
 
     const countsByBeverage: Record<string, number> = {};
+    const ownCountsByBeverage: Record<string, number> = {};
     let totalAlcoholic = 0;
     let totalWater = 0;
     const uniqueSessions = new Set<string>();
 
     for (const r of activeRegs) {
       countsByBeverage[r.beverage_id] = (countsByBeverage[r.beverage_id] ?? 0) + 1;
+      if (sessionId && r.session_id === sessionId) {
+        ownCountsByBeverage[r.beverage_id] = (ownCountsByBeverage[r.beverage_id] ?? 0) + 1;
+      }
       uniqueSessions.add(r.session_id);
       const b = bevMap.get(r.beverage_id);
       if (b?.is_water) totalWater += 1;
@@ -67,6 +71,14 @@ export async function GET(req: NextRequest) {
     const lastOwnRegistration = sessionId
       ? activeRegs.find((r) => r.session_id === sessionId) ?? null
       : null;
+
+    const recentFeed = activeRegs.slice(0, 8).map((r) => ({
+      id: r.id,
+      beverage_id: r.beverage_id,
+      user_name: r.user_name ?? null,
+      user_emoji: r.user_emoji ?? null,
+      created_at: r.created_at,
+    }));
 
     return NextResponse.json({
       event: {
@@ -91,6 +103,8 @@ export async function GET(req: NextRequest) {
         activeSessions: uniqueSessions.size,
         countsByBeverage,
       },
+      ownCountsByBeverage,
+      recentFeed,
       lastOwnRegistration,
       isSimulation,
       serverNow: new Date().toISOString(),
