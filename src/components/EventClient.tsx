@@ -21,6 +21,14 @@ interface Beverage {
   is_water: boolean;
 }
 
+interface FeedItem {
+  id: string;
+  beverage_id: string;
+  user_name: string | null;
+  user_emoji: string | null;
+  created_at: string;
+}
+
 interface EventPayload {
   event: {
     id: string;
@@ -44,6 +52,8 @@ interface EventPayload {
     activeSessions: number;
     countsByBeverage: Record<string, number>;
   };
+  ownCountsByBeverage: Record<string, number>;
+  recentFeed: FeedItem[];
   lastOwnRegistration: { id: string; beverage_id: string; created_at: string } | null;
   isSimulation: boolean;
   serverNow: string;
@@ -55,15 +65,7 @@ interface UserProfile {
   onboarded: boolean;
 }
 
-interface FeedItem {
-  id: string;
-  beverage_id: string;
-  user_name: string | null;
-  user_emoji: string | null;
-  created_at: string;
-}
-
-const EMOJI_OPTIONS = ['🦊', '🦁', '🪩', '🍸', '🔥', '👽', '⚡', '🐼', '🦄', '🥂', '😎', '🧠'];
+const EMOJI_OPTIONS = ['🪩', '🥂', '🔥', '⚡', '😎', '🧠', '📊', '💻', '✨', '🎧', '🚀', '🧉'];
 const PROFILE_STORAGE_KEY = 'ba_after_hours_profile_v2';
 
 function getOrCreateSessionId(): string {
@@ -97,18 +99,65 @@ function formatRelativeTime(iso: string, nowDate: Date): string {
   const diffSec = Math.max(0, Math.floor((nowDate.getTime() - new Date(iso).getTime()) / 1000));
   if (diffSec < 45) return 'recién';
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `hace ${mins} min`;
+  if (mins < 60) return `hace ${mins}m`;
   const hrs = Math.floor(mins / 60);
-  return `hace ${hrs} h`;
+  return `hace ${hrs}h`;
 }
 
 function formatCountdown(targetMs: number, nowMs: number): string {
   const diffMin = Math.max(0, Math.ceil((targetMs - nowMs) / 60_000));
   if (diffMin === 0) return 'ahora';
-  if (diffMin < 60) return `en ${diffMin} min`;
+  if (diffMin < 60) return `en ${diffMin}m`;
   const h = Math.floor(diffMin / 60);
   const m = diffMin % 60;
   return m > 0 ? `en ${h}h ${m}m` : `en ${h}h`;
+}
+
+function getPersonalIdentity(
+  ownCounts: Record<string, number>,
+  beverages: Beverage[]
+): { label: string; detail: string } {
+  let total = 0;
+  let water = 0;
+  let topBev: Beverage | null = null;
+  let topCount = 0;
+  let distinctAlcoholic = 0;
+
+  for (const b of beverages) {
+    const c = ownCounts[b.id] ?? 0;
+    if (c <= 0) continue;
+    total += c;
+    if (b.is_water) {
+      water += c;
+    } else if (b.is_alcoholic) {
+      distinctAlcoholic += 1;
+      if (c > topCount) {
+        topCount = c;
+        topBev = b;
+      }
+    }
+  }
+
+  if (total === 0) {
+    return { label: 'Recién llegando', detail: 'Sumá tu primer trago para definir tu perfil' };
+  }
+  if (total === 1) {
+    return { label: 'Calentando motores', detail: '1 registro cargado esta noche' };
+  }
+  if (water / total >= 0.5) {
+    return { label: '💧 Modo hidratación', detail: `${water} de ${total} registros son Agüita` };
+  }
+  const alcoholicTotal = total - water;
+  if (topBev && alcoholicTotal > 0 && topCount / alcoholicTotal >= 0.6) {
+    return {
+      label: `${topBev.icon} Team ${topBev.name}`,
+      detail: `Fiel a tu elección (${topCount} de ${alcoholicTotal})`,
+    };
+  }
+  if (distinctAlcoholic >= 3) {
+    return { label: '⚡ Todoterreno', detail: `${distinctAlcoholic} tragos distintos en la noche` };
+  }
+  return { label: '🥂 En ritmo', detail: `${total} registros cargados` };
 }
 
 export default function EventClient({
@@ -134,9 +183,6 @@ export default function EventClient({
   // Upcoming Events desplegable
   const [agendaOpen, setAgendaOpen] = useState<boolean>(false);
 
-  // Feed en vivo
-  const [recentFeed, setRecentFeed] = useState<FeedItem[]>([]);
-
   // Dynamic Island toast
   const [toast, setToast] = useState<{ text: string; sub?: string; canUndo?: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -148,28 +194,22 @@ export default function EventClient({
   const lastWaterMsg = useRef<string | null>(null);
   const [now, setNow] = useState<Date>(() => (simTimeIso ? new Date(simTimeIso) : new Date()));
 
+  // Bloquear scroll del fondo cuando el modal está abierto
+  useEffect(() => {
+    if (onboardingStep > 0) {
+      const prev = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = prev;
+      };
+    }
+  }, [onboardingStep]);
+
   const showToast = useCallback((text: string, sub?: string, canUndo = false) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast({ text, sub, canUndo });
     toastTimer.current = setTimeout(() => setToast(null), 4000);
   }, []);
-
-  const fetchFeed = useCallback(
-    async (eventId: string) => {
-      const supabase = getSupabaseBrowser();
-      if (!supabase) return;
-      const { data: rows } = await supabase
-        .from('beverage_registrations')
-        .select('id, beverage_id, user_name, user_emoji, created_at')
-        .eq('event_id', eventId)
-        .eq('is_simulation', simMode)
-        .eq('status', 'active')
-        .order('created_at', { ascending: false })
-        .limit(8);
-      if (rows) setRecentFeed(rows);
-    },
-    [simMode]
-  );
 
   const fetchState = useCallback(
     async (sid: string) => {
@@ -184,9 +224,8 @@ export default function EventClient({
       const payload: EventPayload = await res.json();
       setData(payload);
       setError(null);
-      fetchFeed(payload.event.id);
     },
-    [token, simMode, fetchFeed]
+    [token, simMode]
   );
 
   useEffect(() => {
@@ -280,7 +319,7 @@ export default function EventClient({
   }, [ambiente, hourly, photoBanner]);
 
   function saveProfileAndAdvance(nextStep: 0 | 2 | 3) {
-    const cleanName = draftName.trim().slice(0, 24) || 'BA Anónimo';
+    const cleanName = draftName.trim().slice(0, 24) || 'BA';
     const nextProfile: UserProfile = {
       name: cleanName,
       emoji: draftEmoji || '🪩',
@@ -292,7 +331,7 @@ export default function EventClient({
   }
 
   function finishOnboarding() {
-    const cleanName = (draftName || profile.name).trim().slice(0, 24) || 'BA Anónimo';
+    const cleanName = (draftName || profile.name).trim().slice(0, 24) || 'BA';
     const nextProfile: UserProfile = {
       name: cleanName,
       emoji: draftEmoji || profile.emoji || '🪩',
@@ -342,7 +381,7 @@ export default function EventClient({
         if (bev.is_water) {
           const msg = pickNextNonRepeating(AGUA_TACTICA_MESSAGES, lastWaterMsg.current);
           lastWaterMsg.current = msg;
-          showToast('💧 Agua táctica registrada', msg, true);
+          showToast('💧 +1 Agüita', msg, true);
         } else {
           const who = activeName ? `${activeEmoji} ${activeName}` : 'Sumado al equipo';
           showToast(`${bev.icon} +1 ${bev.name}`, who, true);
@@ -372,14 +411,17 @@ export default function EventClient({
     }
   }
 
-  // Mapa rápido de bebidas por ID para el feed
   const beverageMap = useMemo(() => {
     const map = new Map<string, Beverage>();
     for (const b of data?.beverages ?? []) map.set(b.id, b);
     return map;
   }, [data?.beverages]);
 
-  // Distribución alcohólica para gráfico compacto
+  const personalIdentity = useMemo(
+    () => getPersonalIdentity(data?.ownCountsByBeverage ?? {}, data?.beverages ?? []),
+    [data?.ownCountsByBeverage, data?.beverages]
+  );
+
   const distribution = useMemo(() => {
     if (!data) return [];
     const total = data.stats.totalAlcoholic;
@@ -394,13 +436,12 @@ export default function EventClient({
       .sort((a, b) => b.count - a.count);
   }, [data]);
 
-  // Upcoming Events compacto basado en timestamps del evento
   const upcomingItems = useMemo(() => {
     if (!data) return [];
     const nowMs = now.getTime();
     const h1Ms = new Date(data.event.h1_end).getTime();
     const officialEndMs = new Date(data.event.official_end).getTime();
-    const oooMs = officialEndMs - 60 * 60 * 1000; // 00:00 (1h antes del cierre oficial)
+    const oooMs = officialEndMs - 60 * 60 * 1000;
 
     const items = [
       { id: 'h1', time: '22:00', title: 'H1 Business Review', targetMs: h1Ms },
@@ -451,11 +492,22 @@ export default function EventClient({
   const timeInfo = getBuenosAiresTimeParts(now, data.event.timezone);
 
   return (
-    <main className="mx-auto max-w-md px-4 pb-16 pt-4">
+    <main className="ba-app mx-auto max-w-md px-4 pb-16 pt-4">
+      {/* Tipografía editorial + mono para salir del look genérico */}
+      <style jsx global>{`
+        @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
+        .font-display {
+          font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+        }
+        .font-data {
+          font-family: 'JetBrains Mono', ui-monospace, monospace;
+        }
+      `}</style>
+
       {/* Banner Modo Simulación */}
       {simMode && (
-        <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-[11px] text-amber-200">
-          <span>🧪 SIMULACIÓN ({timeInfo.formatted}) — Datos aislados</span>
+        <div className="font-data mb-3 flex items-center justify-between rounded-2xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-[11px] text-amber-200">
+          <span>🧪 SIM ({timeInfo.formatted})</span>
           <Link href="/admin" className="font-semibold underline">
             Admin
           </Link>
@@ -482,11 +534,10 @@ export default function EventClient({
         </div>
       )}
 
-      {/* Modal de Onboarding Interactivo (3 pasos) */}
+      {/* Modal de Onboarding Interactivo (3 pasos, sin scroll de fondo) */}
       {onboardingStep > 0 && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-md sm:items-center">
-          <div className="glass-card w-full max-w-md rounded-3xl border border-white/15 bg-slate-950/90 p-5 shadow-2xl">
-            {/* Indicador de pasos */}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
+          <div className="glass-card max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/15 bg-slate-950/95 p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex gap-1.5">
                 {[1, 2, 3].map((step) => (
@@ -510,16 +561,18 @@ export default function EventClient({
 
             {onboardingStep === 1 && (
               <div>
-                <p className="text-[11px] font-medium uppercase tracking-wider text-sky-300">
-                  Check-in de la fiesta
+                <p className="font-data text-[10px] uppercase tracking-widest text-sky-300">
+                  BA After Hours 2026
                 </p>
-                <h2 className="mt-1 text-xl font-bold text-white">¿Quién sos hoy?</h2>
+                <h2 className="font-display mt-1 text-2xl font-bold text-white">
+                  Sumate a esta fiesta
+                </h2>
                 <p className="mt-1 text-xs text-white/65">
-                  Elegí tu apodo y un emoji para aparecer en el feed en vivo. Sin contraseñas.
+                  Poné tu nombre o apodo y elegí un emoji para aparecer en el tablero.
                 </p>
 
                 <div className="mt-4">
-                  <label className="text-[11px] text-white/60">Tu nombre o apodo</label>
+                  <label className="text-[11px] text-white/60">Nombre o apodo</label>
                   <input
                     type="text"
                     maxLength={24}
@@ -562,40 +615,40 @@ export default function EventClient({
 
             {onboardingStep === 2 && (
               <div>
-                <p className="text-[11px] font-medium uppercase tracking-wider text-sky-300">
-                  Cómo funciona (en 15 seg)
+                <p className="font-data text-[10px] uppercase tracking-widest text-sky-300">
+                  Cómo funciona
                 </p>
-                <h2 className="mt-1 text-xl font-bold text-white">
-                  Bienvenida/o, {draftEmoji} {draftName || profile.name}
+                <h2 className="font-display mt-1 text-2xl font-bold text-white">
+                  ¡Adentro, {draftEmoji} {draftName || profile.name}!
                 </h2>
 
-                <ul className="mt-4 space-y-3 text-xs text-white/80">
+                <ul className="mt-4 space-y-2.5 text-xs text-white/80">
                   <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
                     <span className="text-lg leading-none">🍸</span>
                     <span>
-                      <strong className="text-white">Sumá cada trago:</strong> tocás lo que estás
-                      tomando y suma +1 en tiempo real al tablero del equipo.
+                      <strong className="text-white">Tablero en vivo:</strong> cada trago que sumás
+                      actualiza las métricas del equipo en tiempo real.
                     </span>
                   </li>
                   <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
                     <span className="text-lg leading-none">💧</span>
                     <span>
-                      <strong className="text-white">Agua táctica:</strong> cuenta para el
-                      mantenimiento preventivo, <em>no</em> suma al contador de alcohol.
+                      <strong className="text-white">Agüita:</strong> no suma alcohol, pero suma
+                      hidratación al índice del equipo.
                     </span>
                   </li>
                   <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
                     <span className="text-lg leading-none">✨</span>
                     <span>
-                      <strong className="text-white">Identidad colectiva:</strong> a partir de 10
-                      tragos del equipo se revela la personalidad de la noche.
+                      <strong className="text-white">Identidad en evolución:</strong> según lo que
+                      tomemos, el dashboard clasifica al grupo (y a vos) durante la noche.
                     </span>
                   </li>
                   <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
                     <span className="text-lg leading-none">📊</span>
                     <span>
-                      <strong className="text-white">BA Wrapped 2026:</strong> todo lo que sumemos
-                      arma el reporte final del equipo a la 01:00.
+                      <strong className="text-white">BA Wrapped 2026:</strong> a la 01:00 se
+                      desbloquea el resumen final con el trago rey y el pico de la noche.
                     </span>
                   </li>
                 </ul>
@@ -604,19 +657,21 @@ export default function EventClient({
                   onClick={() => (profile.onboarded ? setOnboardingStep(0) : setOnboardingStep(3))}
                   className="mt-5 w-full rounded-2xl bg-sky-500 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-400"
                 >
-                  {profile.onboarded ? '¡Entendido!' : '¡Entendido, vamos! →'}
+                  {profile.onboarded ? '¡Entendido!' : '¡Vamos! →'}
                 </button>
               </div>
             )}
 
             {onboardingStep === 3 && (
               <div>
-                <p className="text-[11px] font-medium uppercase tracking-wider text-sky-300">
-                  Último paso
+                <p className="font-data text-[10px] uppercase tracking-widest text-sky-300">
+                  Primer registro
                 </p>
-                <h2 className="mt-1 text-xl font-bold text-white">¿Ya tenés algo en la mano?</h2>
+                <h2 className="font-display mt-1 text-2xl font-bold text-white">
+                  ¿Ya tenés algo en la mano?
+                </h2>
                 <p className="mt-1 text-xs text-white/65">
-                  Tocá tu primer trago para sumarlo al feed en vivo ahora mismo.
+                  Tocá tu primer trago para estrenar el feed en vivo.
                 </p>
 
                 <div className="mt-4 grid grid-cols-2 gap-2">
@@ -628,7 +683,7 @@ export default function EventClient({
                       className="flex items-center gap-2 rounded-2xl border border-white/10 bg-white/5 px-3 py-2.5 text-left text-xs font-medium text-white hover:bg-white/15"
                     >
                       <span className="text-lg">{bev.icon}</span>
-                      <span className="truncate">{bev.name}</span>
+                      <span className="truncate">{bev.is_water ? 'Agüita' : bev.name}</span>
                     </button>
                   ))}
                 </div>
@@ -648,10 +703,12 @@ export default function EventClient({
       {/* Header limpio con perfil y ayuda */}
       <header className="mb-3 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="truncate text-base font-bold tracking-tight text-white">
+          <h1 className="font-display truncate text-lg font-extrabold tracking-tight text-white">
             {data.event.name}
           </h1>
-          <p className="text-[11px] text-white/45">{timeInfo.formatted} hs · {hourly.title}</p>
+          <p className="font-data text-[11px] text-white/45">
+            {timeInfo.formatted} hs · {hourly.title}
+          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -665,12 +722,12 @@ export default function EventClient({
             title="Editar tu nombre y emoji"
           >
             <span>{profile.emoji || '🪩'}</span>
-            <span className="max-w-[84px] truncate">{profile.name || 'Elegir nombre'}</span>
+            <span className="max-w-[84px] truncate">{profile.name || 'Sumarte'}</span>
           </button>
 
           <button
             onClick={() => setOnboardingStep(2)}
-            className="glass-card flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold text-white/70 hover:bg-white/15 hover:text-white"
+            className="font-data glass-card flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold text-white/70 hover:bg-white/15 hover:text-white"
             aria-label="Cómo funciona"
             title="Cómo funciona"
           >
@@ -689,11 +746,11 @@ export default function EventClient({
             <div className="flex min-w-0 items-center gap-2 text-xs">
               <span className="shrink-0">📅</span>
               <span className="truncate text-white/85">
-                <strong className="font-semibold text-white">{nextMilestone.time}</strong> ·{' '}
-                {nextMilestone.title}
+                <strong className="font-data font-semibold text-white">{nextMilestone.time}</strong>{' '}
+                · {nextMilestone.title}
               </span>
             </div>
-            <div className="ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-sky-300">
+            <div className="font-data ml-2 flex shrink-0 items-center gap-1.5 text-[11px] text-sky-300">
               <span>{nextMilestone.countdown || nextMilestone.status}</span>
               <span className="text-white/45">{agendaOpen ? '▴' : '▾'}</span>
             </div>
@@ -704,11 +761,11 @@ export default function EventClient({
               {upcomingItems.map((item) => (
                 <div key={item.id} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[11px] text-white/50">{item.time}</span>
+                    <span className="font-data text-[11px] text-white/50">{item.time}</span>
                     <span className="text-white/90">{item.title}</span>
                   </div>
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    className={`font-data rounded-full px-2 py-0.5 text-[10px] font-medium ${
                       item.status === 'Disponible'
                         ? 'bg-emerald-500/20 text-emerald-300'
                         : item.status === 'Completado'
@@ -725,43 +782,71 @@ export default function EventClient({
         </section>
       )}
 
-      {/* Banner de Foto (solo por horario) */}
+      {/* Banner de Foto grupal con contexto claro */}
       {photoBanner && (
-        <section className="mb-4 rounded-2xl border border-indigo-400/30 bg-indigo-500/15 px-4 py-3 text-xs text-indigo-100">
-          {photoMsg || photoBanner.messages[0]}
+        <section className="mb-4 rounded-2xl border border-indigo-400/35 bg-indigo-500/15 px-4 py-3">
+          <p className="font-display text-sm font-bold text-indigo-100">📸 Momento foto grupal</p>
+          <p className="mt-0.5 text-xs text-indigo-100/90">
+            {photoMsg || photoBanner.messages[0]}
+          </p>
+          <p className="mt-1 text-[11px] text-indigo-200/70">
+            Júntense ahora para sacar la foto grupal del equipo.
+          </p>
         </section>
       )}
 
-      {/* NIVEL 1 — FOCO PRINCIPAL: Ambiente + Identidad Colectiva */}
+      {/* NIVEL 1 — FOCO PRINCIPAL: Ambiente + Identidad Grupal y Personal */}
       <section className="glass-card mb-5 rounded-3xl p-5">
-        <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-white/45">
+        <div className="font-data flex items-center justify-between text-[10px] uppercase tracking-widest text-white/45">
           <span>Ambiente del equipo</span>
           <span>{data.stats.activeSessions} activos</span>
         </div>
 
-        <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-white">{ambiente.title}</h2>
+        <h2 className="font-display mt-1.5 text-3xl font-extrabold tracking-tight text-white">
+          {ambiente.title}
+        </h2>
         <p className="mt-1 text-sm text-white/75">{ambienteMsg || ambiente.messages[0]}</p>
 
-        {/* Identidad integrada con menor peso que el hero */}
-        <div className="mt-4 rounded-2xl bg-white/5 px-3.5 py-2.5">
-          <p className="text-[10px] uppercase tracking-wider text-sky-300/80">
-            Identidad de la noche
-          </p>
-          <p className="mt-0.5 text-sm font-semibold text-white">
-            {data.event.current_identity_label}
-          </p>
-          <p className="text-[11px] text-white/55">{data.event.current_identity_reason}</p>
+        {/* Identidad del equipo + Tu identidad personal lado a lado */}
+        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="rounded-2xl bg-white/5 px-3.5 py-2.5">
+            <p className="font-data text-[10px] uppercase tracking-wider text-sky-300/80">
+              Identidad grupal
+            </p>
+            <p className="font-display mt-0.5 text-base font-bold text-white">
+              {data.event.current_identity_label}
+            </p>
+            <p className="text-[11px] text-white/55">{data.event.current_identity_reason}</p>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
+            <p className="font-data text-[10px] uppercase tracking-wider text-amber-300/80">
+              Tu perfil · {profile.emoji || '🪩'}
+            </p>
+            <p className="font-display mt-0.5 text-base font-bold text-white">
+              {personalIdentity.label}
+            </p>
+            <p className="text-[11px] text-white/55">{personalIdentity.detail}</p>
+          </div>
         </div>
 
         {/* Contadores limpios */}
         <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/10 pt-3">
           <div>
-            <p className="text-[10px] uppercase tracking-wider text-white/45">Tragos del equipo</p>
-            <p className="text-2xl font-bold text-white">{data.stats.totalAlcoholic}</p>
+            <p className="font-data text-[10px] uppercase tracking-wider text-white/45">
+              Tragos del equipo
+            </p>
+            <p className="font-display text-3xl font-extrabold text-white">
+              {data.stats.totalAlcoholic}
+            </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wider text-sky-300/75">Agua táctica</p>
-            <p className="text-2xl font-bold text-sky-200">{data.stats.totalWater}</p>
+            <p className="font-data text-[10px] uppercase tracking-wider text-sky-300/75">
+              Agüita
+            </p>
+            <p className="font-display text-3xl font-extrabold text-sky-200">
+              {data.stats.totalWater}
+            </p>
           </div>
         </div>
       </section>
@@ -770,13 +855,13 @@ export default function EventClient({
       <section className="mb-6">
         <div className="mb-2.5 flex items-end justify-between px-1">
           <div>
-            <h3 className="text-sm font-semibold text-white">¿Qué estás tomando?</h3>
+            <h3 className="font-display text-base font-bold text-white">¿Qué estás tomando?</h3>
             <p className="text-[11px] text-white/50">Tocá una opción para sumar +1</p>
           </div>
           {data.lastOwnRegistration && (
             <button
               onClick={handleUndo}
-              className="text-xs text-white/60 underline decoration-white/25 underline-offset-4 hover:text-white"
+              className="font-data text-[11px] text-white/60 underline decoration-white/25 underline-offset-4 hover:text-white"
             >
               Deshacer (-1)
             </button>
@@ -787,6 +872,7 @@ export default function EventClient({
           {data.beverages.map((bev) => {
             const count = data.stats.countsByBeverage[bev.id] ?? 0;
             const isWater = bev.is_water;
+            const displayName = isWater ? 'Agüita' : bev.name;
             return (
               <button
                 key={bev.id}
@@ -799,13 +885,13 @@ export default function EventClient({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="text-2xl leading-none">{bev.icon}</span>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-white">{bev.name}</p>
+                    <p className="truncate text-sm font-semibold text-white">{displayName}</p>
                     <p className="text-[10px] text-white/50">
-                      {isWater ? 'Hidratación · no suma alcohol' : '+1 al equipo'}
+                      {isWater ? 'No suma alcohol, pero suma hidratación' : '+1 al equipo'}
                     </p>
                   </div>
                 </div>
-                <span className="ml-2 shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-white/85">
+                <span className="font-data ml-2 shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-white/85">
                   {count}
                 </span>
               </button>
@@ -816,17 +902,20 @@ export default function EventClient({
 
       {/* NIVEL 3 — CONTEXTO SECUNDARIO: Feed en vivo + Distribución */}
       <section className="glass-card mb-4 rounded-3xl p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-white/45">
-            En vivo
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <span className="font-data text-[10px] font-semibold uppercase tracking-widest text-emerald-300/80">
+            ● En vivo
           </span>
-          <span className="text-[10px] text-white/40">{hourlyMsg || hourly.messages[0]}</span>
+          <span className="truncate text-[11px] text-white/45">
+            {hourlyMsg || hourly.messages[0]}
+          </span>
         </div>
 
-        {recentFeed.length > 0 ? (
-          <ul className="space-y-2">
-            {recentFeed.map((item) => {
+        {data.recentFeed && data.recentFeed.length > 0 ? (
+          <ul className="space-y-2.5">
+            {data.recentFeed.map((item) => {
               const bev = beverageMap.get(item.beverage_id);
+              const bevName = bev ? (bev.is_water ? 'Agüita' : bev.name) : 'un trago';
               const who = item.user_name
                 ? `${item.user_emoji || '🪩'} ${item.user_name}`
                 : 'Alguien del equipo';
@@ -837,9 +926,9 @@ export default function EventClient({
                 >
                   <span className="truncate">
                     <strong className="font-medium text-white/95">{who}</strong> sumó{' '}
-                    {bev ? `${bev.icon} ${bev.name}` : 'un trago'}
+                    {bev ? `${bev.icon} ${bevName}` : bevName}
                   </span>
-                  <span className="shrink-0 text-[10px] text-white/40">
+                  <span className="font-data shrink-0 text-[10px] text-white/40">
                     {formatRelativeTime(item.created_at, now)}
                   </span>
                 </li>
@@ -854,7 +943,7 @@ export default function EventClient({
       {/* Distribución compacta */}
       {distribution.length > 0 && (
         <section className="glass-card mb-6 rounded-3xl p-4">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-white/45">
+          <span className="font-data text-[10px] font-semibold uppercase tracking-widest text-white/45">
             Market share de la noche
           </span>
           <div className="mt-3 space-y-2">
@@ -864,7 +953,7 @@ export default function EventClient({
                   <span>
                     {item.icon} {item.name}
                   </span>
-                  <span>{item.pct}%</span>
+                  <span className="font-data">{item.pct}%</span>
                 </div>
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                   <div
@@ -879,7 +968,7 @@ export default function EventClient({
       )}
 
       {/* Footer discreto */}
-      <footer className="flex items-center justify-between px-2 text-[11px] text-white/35">
+      <footer className="font-data flex items-center justify-between px-2 text-[10px] text-white/35">
         <span>BA After Hours 2026</span>
         <Link href="/admin" className="hover:text-white/65">
           Admin
