@@ -69,7 +69,16 @@ async function recomputeGlobalIdentity(
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { eventToken, beverageId, sessionId, idempotencyKey, isSimulation = false, simulatedNow } = body;
+    const {
+      eventToken,
+      beverageId,
+      sessionId,
+      idempotencyKey,
+      isSimulation = false,
+      simulatedNow,
+      userName,
+      userEmoji,
+    } = body;
 
     if (!eventToken || !beverageId || !sessionId || !idempotencyKey) {
       return NextResponse.json({ error: 'Datos incompletos.' }, { status: 400 });
@@ -104,7 +113,7 @@ export async function POST(req: NextRequest) {
     // Idempotencia: evita duplicados por doble tap o reintento de red
     const { data: existing } = await supabase
       .from('beverage_registrations')
-      .select('id, beverage_id, phase, created_at')
+      .select('id, beverage_id, phase, created_at, user_name, user_emoji')
       .eq('event_id', event.id)
       .eq('idempotency_key', idempotencyKey)
       .maybeSingle();
@@ -112,6 +121,9 @@ export async function POST(req: NextRequest) {
     if (existing) {
       return NextResponse.json({ registration: existing, deduplicated: true });
     }
+
+    const cleanName = typeof userName === 'string' ? userName.trim().slice(0, 24) || null : null;
+    const cleanEmoji = typeof userEmoji === 'string' ? userEmoji.trim().slice(0, 8) || null : null;
 
     const { data: inserted, error: insErr } = await supabase
       .from('beverage_registrations')
@@ -124,8 +136,10 @@ export async function POST(req: NextRequest) {
         is_simulation: Boolean(isSimulation),
         status: 'active',
         created_at: effectiveNow.toISOString(),
+        user_name: cleanName,
+        user_emoji: cleanEmoji,
       })
-      .select('id, beverage_id, phase, created_at')
+      .select('id, beverage_id, phase, created_at, user_name, user_emoji')
       .single();
 
     if (insErr) {
