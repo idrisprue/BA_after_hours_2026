@@ -106,6 +106,11 @@ export async function GET(req: NextRequest) {
       sortedByAlc.length > 1
         ? [...sessionsArr].sort((a, b) => a.alcoholic - b.alcoholic)[0]
         : null;
+    
+    const topDrinkers = sortedByAlc
+      .filter((s) => s.alcoholic > 0)
+      .slice(0, 3)
+      .map((s) => ({ name: s.name, emoji: s.emoji, count: s.alcoholic }));
 
     const autoBingo = {
       five_same: sessionsArr.some((s) => Object.values(s.byBev).some((c) => c >= 5)),
@@ -151,10 +156,12 @@ export async function GET(req: NextRequest) {
         countsByBeverage,
       },
       ownCountsByBeverage,
+      topDrinkers,
       challengeHighlights: {
         leader: leader ? { name: leader.name, emoji: leader.emoji, count: leader.alcoholic } : null,
         quietest: quietest ? { name: quietest.name, emoji: quietest.emoji, count: quietest.alcoholic } : null,
       },
+      
       autoBingo,
       recentFeed,
       lastOwnRegistration,
