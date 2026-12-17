@@ -557,11 +557,14 @@ const prevBingoRef = useRef<{ lineIndices: number[]; full: boolean; initialized:
       }
       return Boolean(manual[cell.id]);
     });
+const completedLineIndices = BINGO_LINES.map((line, idx) =>
+  line.every((cellIdx) => checked[cellIdx]) ? idx : -1
+).filter((idx) => idx !== -1);
+const completedLines = completedLineIndices.length;
+const isFullBingo = checked.every(Boolean);
 
-    const completedLines = BINGO_LINES.filter((line) => line.every((idx) => checked[idx])).length;
-    const isFullBingo = checked.every(Boolean);
+return { checked, completedLines, completedLineIndices, isFullBingo };
 
-    return { checked, completedLines, isFullBingo };
   }, [data?.event.bingo_state, data?.autoBingo]);
 
   // Disparar alerta global flotante arriba por 5 minutos al completar línea o Bingo
