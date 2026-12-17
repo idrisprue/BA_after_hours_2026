@@ -241,7 +241,7 @@ function getHourlyEventAlert(
       );
     }
     if (lines.length === 0) {
-      lines.push('Ronda de las 23:00: Los 5 ultimos de la lista tienen que elegir entre tirarse unos prohibidos o se suman un trago.');
+      lines.push('Ronda de las 23:00: el que menos cargó elige el próximo tema o se suma un trago.');
     }
     return { id: 23, badge: '🚨 Desafío de las 23:00', lines };
   }
@@ -866,33 +866,40 @@ export default function EventClient({
                   ¡Adentro, {draftEmoji} {draftName || profile.name}!
                 </h2>
 
-                <ul className="mt-4 space-y-2.5 text-xs text-white/80">
-                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
-                    <span className="text-lg leading-none">🍸</span>
+                <ul className="mt-4 space-y-2 text-xs text-white/80">
+                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-2.5">
+                    <span className="text-base leading-none">🍸</span>
                     <span>
-                      <strong className="text-white">Tablero en vivo:</strong> cada trago que sumás
-                      actualiza las métricas del equipo en tiempo real.
+                      <strong className="text-white">Tablero en vivo:</strong> cada trago actualiza
+                      las métricas del equipo al instante.
                     </span>
                   </li>
-                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
-                    <span className="text-lg leading-none">💧</span>
+                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-2.5">
+                    <span className="text-base leading-none">💧</span>
                     <span>
                       <strong className="text-white">Agüita:</strong> no suma alcohol, pero suma
-                      hidratación al índice del equipo.
+                      hidratación al equipo.
                     </span>
                   </li>
-                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
-                    <span className="text-lg leading-none">✨</span>
+                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-2.5">
+                    <span className="text-base leading-none">🎯</span>
                     <span>
-                      <strong className="text-white">Identidad en evolución:</strong> según lo que
-                      tomemos, el dashboard clasifica al grupo (y a vos) durante la noche.
+                      <strong className="text-white">Bingo BA:</strong> tildá en vivo lo que pase
+                      (las de ⚡ se completan solas). Línea = brindis; cartón lleno = shot.
                     </span>
                   </li>
-                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-3">
-                    <span className="text-lg leading-none">📊</span>
+                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-2.5">
+                    <span className="text-base leading-none">✨</span>
+                    <span>
+                      <strong className="text-white">Identidad en evolución:</strong> el dashboard
+                      clasifica al grupo y a vos según lo que tomen.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-3 rounded-2xl bg-white/5 p-2.5">
+                    <span className="text-base leading-none">📊</span>
                     <span>
                       <strong className="text-white">BA Wrapped 2026:</strong> a la 01:00 se
-                      desbloquea el resumen final con el trago rey y la hora más intensa.
+                      desbloquea el resumen final de la noche.
                     </span>
                   </li>
                 </ul>
