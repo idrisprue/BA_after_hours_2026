@@ -43,7 +43,7 @@ interface EventPayload {
     current_identity_code: string;
     current_identity_label: string;
     current_identity_reason: string;
-    bingo_state?: Record<string, boolean>;
+    bingo_state?: Record<string, unknown>;
   };
   beverages: Beverage[];
   stats: {
@@ -241,7 +241,7 @@ function getHourlyEventAlert(
       );
     }
     if (lines.length === 0) {
-      lines.push('Ronda de las 23:00: el que menos cargó elige el próximo tema o se suma un trago.');
+      lines.push('Ronda de las 23:00: Los 5 ultimos de la lista tienen que elegir entre tirarse unos prohibidos o se suman un trago.');
     }
     return { id: 23, badge: '🚨 Desafío de las 23:00', lines };
   }
@@ -286,12 +286,11 @@ export default function EventClient({
     body: string;
     isFull: boolean;
   } | null>(null);
-const prevBingoRef = useRef<{ lineIndices: number[]; full: boolean; initialized: boolean }>({
-  lineIndices: [],
-  full: false,
-  initialized: false,
-});
-
+  const prevBingoRef = useRef<{ lineIndices: number[]; full: boolean; initialized: boolean }>({
+    lineIndices: [],
+    full: false,
+    initialized: false,
+  });
   const bingoAlertTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Dynamic Island toast
@@ -557,14 +556,14 @@ const prevBingoRef = useRef<{ lineIndices: number[]; full: boolean; initialized:
       }
       return Boolean(manual[cell.id]);
     });
-const completedLineIndices = BINGO_LINES.map((line, idx) =>
-  line.every((cellIdx) => checked[cellIdx]) ? idx : -1
-).filter((idx) => idx !== -1);
-const completedLines = completedLineIndices.length;
-const isFullBingo = checked.every(Boolean);
 
-return { checked, completedLines, completedLineIndices, isFullBingo };
+    const completedLineIndices = BINGO_LINES.map((line, idx) =>
+      line.every((cellIdx) => checked[cellIdx]) ? idx : -1
+    ).filter((idx) => idx !== -1);
+    const completedLines = completedLineIndices.length;
+    const isFullBingo = checked.every(Boolean);
 
+    return { checked, completedLines, completedLineIndices, isFullBingo };
   }, [data?.event.bingo_state, data?.autoBingo]);
 
   // Disparar alerta global flotante arriba por 5 minutos al completar línea o Bingo
@@ -582,7 +581,7 @@ return { checked, completedLines, completedLineIndices, isFullBingo };
 
     if (!prev.initialized) {
       prevBingoRef.current = {
-        lines: bingoResolved.completedLines,
+        lineIndices: bingoResolved.completedLineIndices,
         full: bingoResolved.isFullBingo,
         initialized: true,
       };
@@ -598,9 +597,13 @@ return { checked, completedLines, completedLineIndices, isFullBingo };
       return;
     }
 
+    const hasNewLine = bingoResolved.completedLineIndices.some(
+      (idx) => !prev.lineIndices.includes(idx)
+    );
+
     if (bingoResolved.isFullBingo && !prev.full) {
       triggerBanner('🏆 ¡BINGO COMPLETO!', 'Shot obligatorio para todo el equipo.', true);
-    } else if (bingoResolved.completedLines > prev.lines) {
+    } else if (hasNewLine) {
       triggerBanner(
         `🚨 ¡LÍNEA EN EL BINGO! (${bingoResolved.completedLines})`,
         'Brindis grupal obligatorio.',
@@ -609,11 +612,11 @@ return { checked, completedLines, completedLineIndices, isFullBingo };
     }
 
     prevBingoRef.current = {
-      lines: bingoResolved.completedLines,
+      lineIndices: bingoResolved.completedLineIndices,
       full: bingoResolved.isFullBingo,
       initialized: true,
     };
-  }, [data, bingoResolved.completedLines, bingoResolved.isFullBingo]);
+  }, [data, bingoResolved]);
 
   const distribution = useMemo(() => {
     if (!data) return [];
@@ -697,6 +700,9 @@ return { checked, completedLines, completedLineIndices, isFullBingo };
 
   const wrappedAvailable = simMode || isAfterMode;
   const topDrinkers = data.topDrinkers ?? [];
+  const customBingoLabels = data.event.bingo_state?.custom_labels as
+    | Record<string, string>
+    | undefined;
 
   return (
     <main
@@ -1284,7 +1290,9 @@ return { checked, completedLines, completedLineIndices, isFullBingo };
                 onClick={() => toggleBingoCell(cell.id, !isChecked)}
                 className={`flex min-h-[78px] flex-col justify-between rounded-2xl border p-2 text-left text-[10px] leading-tight transition ${cardStyle}`}
               >
-                <span className="font-medium">{cell.label}</span>
+                <span className="font-medium">
+                  {customBingoLabels?.[cell.id] || cell.label}
+                </span>
                 <span className="font-data mt-1 text-[9px] uppercase tracking-wider opacity-80">
                   {isChecked ? '✓ Listo' : cell.auto ? '⚡ Auto' : 'Tocar'}
                 </span>
