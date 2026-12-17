@@ -54,6 +54,7 @@ interface EventPayload {
     countsByBeverage: Record<string, number>;
   };
   ownCountsByBeverage: Record<string, number>;
+  topDrinkers?: { name: string; emoji: string; count: number }[];
   challengeHighlights?: {
     leader: { name: string; emoji: string; count: number } | null;
     quietest: { name: string; emoji: string; count: number } | null;
@@ -80,14 +81,14 @@ const EMOJI_OPTIONS = ['🪩', '🥂', '🔥', '⚡', '😎', '🧠', '📊', '�
 const PROFILE_STORAGE_KEY = 'ba_after_hours_profile_v2';
 
 const BINGO_CELLS = [
-  { id: 'five_same', label: 'Alguien llegó a 7 del mismo trago', auto: true },
+  { id: 'five_same', label: 'Alguien llegó a 5 del mismo trago', auto: true },
   { id: 'stays_here', label: 'Alguien tiró un "esto queda acá"', auto: false },
-  { id: 'ten_waters', label: '20+ Agüitas del equipo', auto: true },
+  { id: 'ten_waters', label: '10+ Agüitas del equipo', auto: true },
   { id: 'emotional_toast', label: 'Discurso emotivo o brindis espontáneo', auto: false },
-  { id: 'cmg_moment', label: 'Alguien se tiro unos prohibidos en el medio de la pista', auto: false },
+  { id: 'cmg_moment', label: 'Alguien se olvidó qué estaba contando', auto: false },
   { id: 'spilled_drink', label: 'Se cayó un vaso o se volcó un trago', auto: false },
   { id: 'zero_alcohol', label: 'Alguien tomó solo Agüita', auto: true },
-  { id: 'leaving_in_10', label: 'Alguien dijo que se iba y se quedó', auto: false },
+  { id: 'leaving_in_10', label: 'Dijo "en 10 me voy" y sigue ahí', auto: false },
   { id: 'four_distinct', label: 'Alguien probó 4+ tragos distintos', auto: true },
 ] as const;
 
@@ -101,6 +102,8 @@ const BINGO_LINES = [
   [0, 4, 8],
   [2, 4, 6],
 ];
+
+const MEDALS = ['🥇', '🥈', '🥉'];
 
 function getOrCreateSessionId(): string {
   const key = 'ba_after_hours_session_id';
@@ -197,9 +200,12 @@ function getPersonalIdentity(
 function getHourlyEventAlert(
   hour: number,
   highlights: EventPayload['challengeHighlights'],
-  simMode: boolean
+  simMode: boolean,
+  isAfterMode: boolean
 ): { id: number; badge: string; lines: string[] } | null {
-  const effectiveHour = simMode && ![20, 21, 22, 23, 0, 1].includes(hour) ? 23 : hour;
+  if (isAfterMode) return null;
+
+  const effectiveHour = simMode && ![20, 21, 22, 23, 0].includes(hour) ? 23 : hour;
 
   if (effectiveHour === 20) {
     return {
@@ -246,13 +252,6 @@ function getHourlyEventAlert(
       lines: ['Pausa de hidratación: ronda de Agüita para todo el equipo antes del cierre oficial.'],
     };
   }
-  if (effectiveHour === 1) {
-    return {
-      id: 1,
-      badge: '🎉 Evento de la 01:00',
-      lines: ['¡Ya está listo el BA Wrapped 2026! Abrilo desde la agenda de arriba.'],
-    };
-  }
   return null;
 }
 
@@ -276,9 +275,10 @@ export default function EventClient({
   const [draftEmoji, setDraftEmoji] = useState<string>('🪩');
   const [onboardingStep, setOnboardingStep] = useState<0 | 1 | 2 | 3>(0);
 
-  // Upcoming Events y alertas horarias
+  // Upcoming Events, alertas horarias y banner After
   const [agendaOpen, setAgendaOpen] = useState<boolean>(false);
   const [dismissedHourId, setDismissedHourId] = useState<number | null>(null);
+  const [afterBannerDismissed, setAfterBannerDismissed] = useState<boolean>(false);
 
   // Alerta flotante de Bingo (dura 5 minutos)
   const [bingoFloatingAlert, setBingoFloatingAlert] = useState<{
@@ -540,7 +540,7 @@ export default function EventClient({
     [data?.ownCountsByBeverage, data?.beverages]
   );
 
-  // Estado combinado del Bingo (4 automáticas + 5 sociales)
+  // Estado combinado del Bingo
   const bingoResolved = useMemo(() => {
     const manual = data?.event.bingo_state ?? {};
     const auto = data?.autoBingo ?? {
@@ -680,14 +680,28 @@ export default function EventClient({
 
   const timeInfo = getBuenosAiresTimeParts(now, data.event.timezone);
   const currentHour = parseInt(timeInfo.formatted.split(':')[0] || '0', 10);
-  const hourlyAlert = getHourlyEventAlert(currentHour, data.challengeHighlights, simMode);
+  const isAfterMode =
+    data.event.after_enabled && now.getTime() >= new Date(data.event.official_end).getTime();
+
+  const hourlyAlert = getHourlyEventAlert(
+    currentHour,
+    data.challengeHighlights,
+    simMode,
+    isAfterMode
+  );
   const showHourlyAlert = hourlyAlert !== null && dismissedHourId !== hourlyAlert.id;
 
-  const wrappedAvailable =
-    simMode || now.getTime() >= new Date(data.event.official_end).getTime();
+  const wrappedAvailable = simMode || isAfterMode;
+  const topDrinkers = data.topDrinkers ?? [];
 
   return (
-    <main className="ba-app mx-auto max-w-md px-4 pb-16 pt-4">
+    <main
+      className={`ba-app mx-auto min-h-dvh max-w-md px-4 pb-16 pt-4 transition-colors duration-700 ${
+        isAfterMode
+          ? 'bg-[radial-gradient(ellipse_at_top,_rgba(217,70,239,0.22),_transparent_55%),radial-gradient(ellipse_at_bottom,_rgba(139,92,246,0.2),_transparent_55%)]'
+          : ''
+      }`}
+    >
       <style jsx global>{`
         @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
         .font-display {
@@ -926,8 +940,14 @@ export default function EventClient({
           <h1 className="font-display truncate text-lg font-extrabold tracking-tight text-white">
             {data.event.name}
           </h1>
-          <p className="font-data text-[11px] text-white/45">
-            {timeInfo.formatted} hs · {hourly.title}
+          <p
+            className={`font-data text-[11px] ${
+              isAfterMode ? 'font-semibold text-fuchsia-300' : 'text-white/45'
+            }`}
+          >
+            {isAfterMode
+              ? `⚡ MODO AFTER · ${timeInfo.formatted} hs`
+              : `${timeInfo.formatted} hs · ${hourly.title}`}
           </p>
         </div>
 
@@ -953,6 +973,35 @@ export default function EventClient({
           </button>
         </div>
       </header>
+
+      {/* CARTEL ÚNICO DE MODO AFTER (post 01:00) */}
+      {isAfterMode && !afterBannerDismissed && (
+        <section className="mb-4 rounded-3xl border border-fuchsia-400/50 bg-gradient-to-br from-fuchsia-600/25 via-purple-600/20 to-indigo-600/25 p-4 shadow-[0_0_24px_rgba(217,70,239,0.22)]">
+          <div className="flex items-center justify-between">
+            <span className="font-data text-[10px] font-bold uppercase tracking-widest text-fuchsia-200">
+              🔓 Modo After activado
+            </span>
+            <button
+              onClick={() => setAfterBannerDismissed(true)}
+              className="text-[11px] text-white/60 hover:text-white"
+            >
+              Ocultar ✕
+            </button>
+          </div>
+          <p className="font-display mt-1.5 text-base font-bold text-white">
+            Bueno, ahora sí: sin jefes, sin horarios y sin excusas.
+          </p>
+          <p className="mt-1 text-xs text-fuchsia-100/85">
+            Qué no haría uno por los KPIs… a jugar y que gane el mejor.
+          </p>
+          <a
+            href={`/e/${token}/wrapped${simMode ? '?sim=1' : ''}`}
+            className="font-data mt-3 inline-block rounded-full bg-fuchsia-400 px-3.5 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-fuchsia-300"
+          >
+            Ver BA Wrapped 2026 →
+          </a>
+        </section>
+      )}
 
       {/* Upcoming Events + Acceso a BA Wrapped */}
       {nextMilestone && (
@@ -983,12 +1032,12 @@ export default function EventClient({
                     <span className="text-white/90">{item.title}</span>
                   </div>
                   {item.id === 'wrapped' && wrappedAvailable ? (
-                    <Link
+                    <a
                       href={`/e/${token}/wrapped${simMode ? '?sim=1' : ''}`}
                       className="font-data rounded-full bg-sky-400 px-2.5 py-0.5 text-[10px] font-bold text-slate-950"
                     >
                       Ver Wrapped →
-                    </Link>
+                    </a>
                   ) : (
                     <span
                       className={`font-data rounded-full px-2 py-0.5 text-[10px] font-medium ${
@@ -1009,7 +1058,7 @@ export default function EventClient({
         </section>
       )}
 
-      {/* EVENTO HORARIO (cambia cada 1 hora) */}
+      {/* EVENTO HORARIO (solo antes de la 01:00) */}
       {showHourlyAlert && hourlyAlert && (
         <section className="mb-4 rounded-3xl border border-rose-400/40 bg-gradient-to-br from-rose-500/20 to-amber-500/15 p-4 shadow-lg">
           <div className="flex items-center justify-between">
@@ -1031,8 +1080,8 @@ export default function EventClient({
         </section>
       )}
 
-      {/* Banner de Foto grupal */}
-      {photoBanner && (
+      {/* Banner de Foto grupal (solo antes de la 01:00) */}
+      {!isAfterMode && photoBanner && (
         <section className="mb-4 rounded-2xl border border-indigo-400/35 bg-indigo-500/15 px-4 py-3">
           <p className="font-display text-sm font-bold text-indigo-100">📸 Momento foto grupal</p>
           <p className="mt-0.5 text-xs text-indigo-100/90">
@@ -1045,7 +1094,11 @@ export default function EventClient({
       )}
 
       {/* NIVEL 1 — FOCO PRINCIPAL */}
-      <section className="glass-card mb-5 rounded-3xl p-5">
+      <section
+        className={`glass-card mb-5 rounded-3xl p-5 ${
+          isAfterMode ? 'border border-fuchsia-400/35 shadow-[0_0_24px_rgba(217,70,239,0.14)]' : ''
+        }`}
+      >
         <div className="font-data flex items-center justify-between text-[10px] uppercase tracking-widest text-white/45">
           <span>Ambiente del equipo</span>
           <span>{data.stats.activeSessions} activos</span>
@@ -1147,6 +1200,56 @@ export default function EventClient({
         </div>
       </section>
 
+      {/* MINI RANKING DE BEBEDORES (Fiesta + After) */}
+      {topDrinkers.length > 0 && (
+        <section
+          className={`glass-card mb-5 rounded-3xl p-4 ${
+            isAfterMode ? 'border border-fuchsia-400/40 bg-fuchsia-500/10' : ''
+          }`}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <h3 className="font-display text-base font-bold text-white">
+                {isAfterMode ? '🔥 Podio del After' : '🏆 Top 3 de la barra'}
+              </h3>
+              <p className="text-[11px] text-white/50">
+                {isAfterMode ? 'Sin jefes: que gane el mejor' : 'Los que más tragos llevan sumados'}
+              </p>
+            </div>
+            <span className="font-data text-[10px] uppercase tracking-wider text-white/45">
+              En vivo
+            </span>
+          </div>
+
+          <ul className="space-y-2">
+            {topDrinkers.map((person, idx) => (
+              <li
+                key={`${person.name}-${idx}`}
+                className="flex items-center justify-between rounded-2xl bg-white/[0.05] px-3.5 py-2.5"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="text-lg leading-none">{MEDALS[idx] || '🏅'}</span>
+                  <span className="truncate text-sm font-semibold text-white">
+                    {person.emoji} {person.name}
+                  </span>
+                </div>
+                <span
+                  className={`font-data shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                    idx === 0
+                      ? isAfterMode
+                        ? 'bg-fuchsia-400/25 text-fuchsia-200'
+                        : 'bg-amber-400/20 text-amber-200'
+                      : 'bg-white/10 text-white/80'
+                  }`}
+                >
+                  {person.count} {person.count === 1 ? 'trago' : 'tragos'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* BINGO BA 3×3 */}
       <section className="glass-card mb-5 rounded-3xl p-4">
         <div className="mb-3 flex items-center justify-between">
@@ -1244,7 +1347,11 @@ export default function EventClient({
                 </div>
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-sky-400 to-indigo-400"
+                    className={`h-full rounded-full ${
+                      isAfterMode
+                        ? 'bg-gradient-to-r from-fuchsia-400 to-purple-400'
+                        : 'bg-gradient-to-r from-sky-400 to-indigo-400'
+                    }`}
                     style={{ width: `${item.pct}%` }}
                   />
                 </div>
