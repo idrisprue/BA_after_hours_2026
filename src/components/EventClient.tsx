@@ -194,6 +194,68 @@ function getPersonalIdentity(
   return { label: '🥂 En ritmo', detail: `${total} registros cargados` };
 }
 
+function getHourlyEventAlert(
+  hour: number,
+  highlights: EventPayload['challengeHighlights'],
+  simMode: boolean
+): { id: number; badge: string; lines: string[] } | null {
+  const effectiveHour = simMode && ![20, 21, 22, 23, 0, 1].includes(hour) ? 23 : hour;
+
+  if (effectiveHour === 20) {
+    return {
+      id: 20,
+      badge: '📸 Evento de las 20:00',
+      lines: ['Arranque oficial: júntense para la foto grupal antes de que empiece el caos.'],
+    };
+  }
+  if (effectiveHour === 21) {
+    return {
+      id: 21,
+      badge: '🥂 Evento de las 21:00',
+      lines: ['Brindis de equipo: chocá vaso con alguien con quien todavía no hablaste hoy.'],
+    };
+  }
+  if (effectiveHour === 22) {
+    return {
+      id: 22,
+      badge: '📊 Evento de las 22:00 · H1 Review',
+      lines: ['Mitad de la noche: miren el Market Share y la identidad que viene ganando el equipo.'],
+    };
+  }
+  if (effectiveHour === 23) {
+    const lines: string[] = [];
+    if (highlights?.leader) {
+      lines.push(
+        `💧 ${highlights.leader.emoji} ${highlights.leader.name} lidera la noche (${highlights.leader.count}): le toca una Agüita obligatoria.`
+      );
+    }
+    if (highlights?.quietest && highlights.quietest.name !== highlights.leader?.name) {
+      lines.push(
+        `🥃 ${highlights.quietest.emoji} ${highlights.quietest.name} viene muy tranqui: le toca un shot para ponerse al día.`
+      );
+    }
+    if (lines.length === 0) {
+      lines.push('Ronda de las 23:00: el que menos cargó elige el próximo tema o se suma un trago.');
+    }
+    return { id: 23, badge: '🚨 Desafío de las 23:00', lines };
+  }
+  if (effectiveHour === 0) {
+    return {
+      id: 0,
+      badge: '💧 Evento de las 00:00',
+      lines: ['Pausa de hidratación: ronda de Agüita para todo el equipo antes del cierre oficial.'],
+    };
+  }
+  if (effectiveHour === 1) {
+    return {
+      id: 1,
+      badge: '🎉 Evento de la 01:00',
+      lines: ['¡Ya está listo el BA Wrapped 2026! Abrilo desde la agenda de arriba.'],
+    };
+  }
+  return null;
+}
+
 export default function EventClient({
   token,
   simMode,
@@ -214,9 +276,22 @@ export default function EventClient({
   const [draftEmoji, setDraftEmoji] = useState<string>('🪩');
   const [onboardingStep, setOnboardingStep] = useState<0 | 1 | 2 | 3>(0);
 
-  // Upcoming Events y Alerta 23:00
+  // Upcoming Events y alertas horarias
   const [agendaOpen, setAgendaOpen] = useState<boolean>(false);
-  const [alertDismissed, setAlertDismissed] = useState<boolean>(false);
+  const [dismissedHourId, setDismissedHourId] = useState<number | null>(null);
+
+  // Alerta flotante de Bingo (dura 5 minutos)
+  const [bingoFloatingAlert, setBingoFloatingAlert] = useState<{
+    title: string;
+    body: string;
+    isFull: boolean;
+  } | null>(null);
+  const prevBingoRef = useRef<{ lines: number; full: boolean; initialized: boolean }>({
+    lines: 0,
+    full: false,
+    initialized: false,
+  });
+  const bingoAlertTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Dynamic Island toast
   const [toast, setToast] = useState<{ text: string; sub?: string; canUndo?: boolean } | null>(null);
@@ -488,6 +563,54 @@ export default function EventClient({
     return { checked, completedLines, isFullBingo };
   }, [data?.event.bingo_state, data?.autoBingo]);
 
+  // Disparar alerta global flotante arriba por 5 minutos al completar línea o Bingo
+  useEffect(() => {
+    if (!data) return;
+    const prev = prevBingoRef.current;
+
+    const triggerBanner = (title: string, body: string, isFull: boolean) => {
+      if (bingoAlertTimer.current) clearTimeout(bingoAlertTimer.current);
+      setBingoFloatingAlert({ title, body, isFull });
+      bingoAlertTimer.current = setTimeout(() => {
+        setBingoFloatingAlert(null);
+      }, 5 * 60 * 1000);
+    };
+
+    if (!prev.initialized) {
+      prevBingoRef.current = {
+        lines: bingoResolved.completedLines,
+        full: bingoResolved.isFullBingo,
+        initialized: true,
+      };
+      if (bingoResolved.isFullBingo) {
+        triggerBanner('🏆 ¡BINGO COMPLETO!', 'Shot obligatorio para todo el equipo.', true);
+      } else if (bingoResolved.completedLines > 0) {
+        triggerBanner(
+          `🚨 ¡LÍNEA EN EL BINGO! (${bingoResolved.completedLines})`,
+          'Brindis grupal obligatorio.',
+          false
+        );
+      }
+      return;
+    }
+
+    if (bingoResolved.isFullBingo && !prev.full) {
+      triggerBanner('🏆 ¡BINGO COMPLETO!', 'Shot obligatorio para todo el equipo.', true);
+    } else if (bingoResolved.completedLines > prev.lines) {
+      triggerBanner(
+        `🚨 ¡LÍNEA EN EL BINGO! (${bingoResolved.completedLines})`,
+        'Brindis grupal obligatorio.',
+        false
+      );
+    }
+
+    prevBingoRef.current = {
+      lines: bingoResolved.completedLines,
+      full: bingoResolved.isFullBingo,
+      initialized: true,
+    };
+  }, [data, bingoResolved.completedLines, bingoResolved.isFullBingo]);
+
   const distribution = useMemo(() => {
     if (!data) return [];
     const total = data.stats.totalAlcoholic;
@@ -556,10 +679,9 @@ export default function EventClient({
   }
 
   const timeInfo = getBuenosAiresTimeParts(now, data.event.timezone);
-  const show23Alert =
-    !alertDismissed &&
-    (timeInfo.hour === 23 || simMode) &&
-    Boolean(data.challengeHighlights?.leader);
+  const currentHour = parseInt(timeInfo.formatted.split(':')[0] || '0', 10);
+  const hourlyAlert = getHourlyEventAlert(currentHour, data.challengeHighlights, simMode);
+  const showHourlyAlert = hourlyAlert !== null && dismissedHourId !== hourlyAlert.id;
 
   const wrappedAvailable =
     simMode || now.getTime() >= new Date(data.event.official_end).getTime();
@@ -575,6 +697,32 @@ export default function EventClient({
           font-family: 'JetBrains Mono', ui-monospace, monospace;
         }
       `}</style>
+
+      {/* ALERTA FLOTANTE GLOBAL DE BINGO (se queda arriba 5 minutos) */}
+      {bingoFloatingAlert && (
+        <div className="sticky top-3 z-40 mb-3">
+          <div
+            className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-xl ${
+              bingoFloatingAlert.isFull
+                ? 'border-amber-400/70 bg-amber-500/25 text-amber-50 shadow-[0_0_24px_rgba(251,191,36,0.35)]'
+                : 'border-emerald-400/70 bg-emerald-500/25 text-emerald-50 shadow-[0_0_24px_rgba(52,211,153,0.35)]'
+            }`}
+          >
+            <div>
+              <p className="font-display text-sm font-extrabold tracking-tight">
+                {bingoFloatingAlert.title}
+              </p>
+              <p className="mt-0.5 text-xs opacity-90">{bingoFloatingAlert.body}</p>
+            </div>
+            <button
+              onClick={() => setBingoFloatingAlert(null)}
+              className="shrink-0 rounded-full bg-black/25 px-2 py-0.5 text-[11px] font-semibold text-white/80 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Banner Modo Simulación */}
       {simMode && (
@@ -861,33 +1009,24 @@ export default function EventClient({
         </section>
       )}
 
-      {/* ALERTA GLOBAL 23:00 */}
-      {show23Alert && data.challengeHighlights?.leader && (
+      {/* EVENTO HORARIO (cambia cada 1 hora) */}
+      {showHourlyAlert && hourlyAlert && (
         <section className="mb-4 rounded-3xl border border-rose-400/40 bg-gradient-to-br from-rose-500/20 to-amber-500/15 p-4 shadow-lg">
           <div className="flex items-center justify-between">
             <span className="font-data text-[10px] font-bold uppercase tracking-widest text-rose-200">
-              🚨 Alerta de las 23:00
+              {hourlyAlert.badge}
             </span>
             <button
-              onClick={() => setAlertDismissed(true)}
+              onClick={() => setDismissedHourId(hourlyAlert.id)}
               className="text-[11px] text-white/60 hover:text-white"
             >
               Ocultar ✕
             </button>
           </div>
-          <div className="mt-2 space-y-2 text-xs text-white/90">
-            <p>
-              💧 <strong>{data.challengeHighlights.leader.emoji} {data.challengeHighlights.leader.name}</strong>{' '}
-              lidera la noche ({data.challengeHighlights.leader.count}): le toca una{' '}
-              <strong>Agüita obligatoria</strong>.
-            </p>
-            {data.challengeHighlights.quietest &&
-              data.challengeHighlights.quietest.name !== data.challengeHighlights.leader.name && (
-                <p>
-                  🥃 <strong>{data.challengeHighlights.quietest.emoji} {data.challengeHighlights.quietest.name}</strong>{' '}
-                  viene muy tranqui: le toca un <strong>shot</strong> para ponerse al día.
-                </p>
-              )}
+          <div className="mt-2 space-y-1.5 text-xs text-white/95">
+            {hourlyAlert.lines.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
           </div>
         </section>
       )}
@@ -1022,33 +1161,25 @@ export default function EventClient({
           </span>
         </div>
 
-        {bingoResolved.isFullBingo ? (
-          <div className="mb-3 rounded-2xl border border-amber-400/50 bg-amber-500/20 px-3.5 py-2.5 text-xs font-semibold text-amber-100">
-            🏆 ¡BINGO COMPLETO! Shot para todo el equipo.
-          </div>
-        ) : bingoResolved.completedLines > 0 ? (
-          <div className="mb-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-semibold text-emerald-100">
-            🚨 ¡LÍNEA EN EL BINGO! ({bingoResolved.completedLines}) — Brindis grupal obligatorio.
-          </div>
-        ) : null}
-
         <div className="grid grid-cols-3 gap-2">
           {BINGO_CELLS.map((cell, idx) => {
             const isChecked = bingoResolved.checked[idx];
+            const cardStyle = isChecked
+              ? 'border-emerald-400/70 bg-emerald-500/20 text-white shadow-[0_0_16px_rgba(52,211,153,0.28)]'
+              : cell.auto
+              ? 'cursor-default border-sky-400/40 bg-sky-500/12 text-sky-100 shadow-[0_0_16px_rgba(56,189,248,0.22)]'
+              : 'border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/10 active:scale-[0.97]';
+
             return (
               <button
                 key={cell.id}
                 disabled={cell.auto}
                 onClick={() => toggleBingoCell(cell.id, !isChecked)}
-                className={`flex min-h-[76px] flex-col justify-between rounded-2xl border p-2 text-left text-[10px] leading-tight transition ${
-                  isChecked
-                    ? 'border-emerald-400/60 bg-emerald-500/20 text-white'
-                    : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/10'
-                }`}
+                className={`flex min-h-[78px] flex-col justify-between rounded-2xl border p-2 text-left text-[10px] leading-tight transition ${cardStyle}`}
               >
                 <span className="font-medium">{cell.label}</span>
-                <span className="font-data mt-1 text-[9px] uppercase tracking-wider opacity-70">
-                  {isChecked ? '✓ Listo' : cell.auto ? 'Auto' : 'Tocar'}
+                <span className="font-data mt-1 text-[9px] uppercase tracking-wider opacity-80">
+                  {isChecked ? '✓ Listo' : cell.auto ? '⚡ Auto' : 'Tocar'}
                 </span>
               </button>
             );
