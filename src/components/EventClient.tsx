@@ -286,11 +286,12 @@ export default function EventClient({
     body: string;
     isFull: boolean;
   } | null>(null);
-  const prevBingoRef = useRef<{ lines: number; full: boolean; initialized: boolean }>({
-    lines: 0,
-    full: false,
-    initialized: false,
-  });
+const prevBingoRef = useRef<{ lineIndices: number[]; full: boolean; initialized: boolean }>({
+  lineIndices: [],
+  full: false,
+  initialized: false,
+});
+
   const bingoAlertTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Dynamic Island toast
