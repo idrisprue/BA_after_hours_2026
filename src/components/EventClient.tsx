@@ -80,14 +80,14 @@ const EMOJI_OPTIONS = ['🪩', '🥂', '🔥', '⚡', '😎', '🧠', '📊', '�
 const PROFILE_STORAGE_KEY = 'ba_after_hours_profile_v2';
 
 const BINGO_CELLS = [
-  { id: 'five_same', label: 'Alguien llegó a 5 del mismo trago', auto: true },
-  { id: 'talk_work', label: 'Alguien habló de un ticket / laburo', auto: false },
-  { id: 'ten_waters', label: '10+ Agüitas del equipo', auto: true },
-  { id: 'see_monday', label: 'Sonó "esto lo vemos el lunes"', auto: false },
-  { id: 'group_photo', label: 'Foto grupal sacada', auto: false },
-  { id: 'lost_cup', label: 'Alguien perdió su vaso', auto: false },
+  { id: 'five_same', label: 'Alguien llegó a 7 del mismo trago', auto: true },
+  { id: 'stays_here', label: 'Alguien tiró un "esto queda acá"', auto: false },
+  { id: 'ten_waters', label: '20+ Agüitas del equipo', auto: true },
+  { id: 'emotional_toast', label: 'Discurso emotivo o brindis espontáneo', auto: false },
+  { id: 'cmg_moment', label: 'Alguien se tiro unos prohibidos en el medio de la pista', auto: false },
+  { id: 'spilled_drink', label: 'Se cayó un vaso o se volcó un trago', auto: false },
   { id: 'zero_alcohol', label: 'Alguien tomó solo Agüita', auto: true },
-  { id: 'change_music', label: 'Alguien pidió cambiar la música', auto: false },
+  { id: 'leaving_in_10', label: 'Alguien dijo que se iba y se quedó', auto: false },
   { id: 'four_distinct', label: 'Alguien probó 4+ tragos distintos', auto: true },
 ] as const;
 
