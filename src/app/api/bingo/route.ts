@@ -1,14 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseServer } from '@/lib/supabase-server';
+import { isAdminAuthenticated } from '@/lib/admin-auth';
 
 export async function POST(req: NextRequest) {
   try {
-    const { eventToken, cellId, checked } = await req.json();
+    const body = await req.json();
+    const { eventToken, cellId, checked, customLabels } = body;
+
+    const supabase = getSupabaseServer();
+
+    // Si viene customLabels, es edición desde /admin
+    if (customLabels && typeof customLabels === 'object') {
+      const authed = await isAdminAuthenticated();
+      if (!authed) {
+        return NextResponse.json({ error: 'No autorizado.' }, { status: 403 });
+      }
+
+      const { data: event, error: evErr } = await supabase
+        .from('events')
+        .select('id, bingo_state')
+        .limit(1)
+        .single();
+
+      if (evErr || !event) {
+        return NextResponse.json({ error: 'Evento no encontrado.' }, { status: 404 });
+      }
+
+      const current =
+        event.bingo_state && typeof event.bingo_state === 'object'
+          ? (event.bingo_state as Record<string, unknown>)
+          : {};
+
+      const nextState = { ...current, custom_labels: customLabels };
+
+      const { error: upErr } = await supabase
+        .from('events')
+        .update({ bingo_state: nextState })
+        .eq('id', event.id);
+
+      if (upErr) {
+        return NextResponse.json({ error: 'No se pudo guardar el bingo.' }, { status: 500 });
+      }
+      return NextResponse.json({ bingo_state: nextState });
+    }
+
+    // Flujo normal: tildar/destildar una casilla
     if (!eventToken || !cellId || typeof checked !== 'boolean') {
       return NextResponse.json({ error: 'Datos incompletos.' }, { status: 400 });
     }
 
-    const supabase = getSupabaseServer();
     const { data: event, error: evErr } = await supabase
       .from('events')
       .select('id, bingo_state')
@@ -19,9 +59,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Evento inválido.' }, { status: 404 });
     }
 
-    const current = (event.bingo_state && typeof event.bingo_state === 'object'
-      ? event.bingo_state
-      : {}) as Record<string, boolean>;
+    const current =
+      event.bingo_state && typeof event.bingo_state === 'object'
+        ? (event.bingo_state as Record<string, unknown>)
+        : {};
 
     const nextState = { ...current, [cellId]: checked };
 
