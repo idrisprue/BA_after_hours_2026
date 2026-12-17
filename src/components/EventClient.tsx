@@ -43,6 +43,7 @@ interface EventPayload {
     current_identity_code: string;
     current_identity_label: string;
     current_identity_reason: string;
+    bingo_state?: Record<string, boolean>;
   };
   beverages: Beverage[];
   stats: {
@@ -53,6 +54,16 @@ interface EventPayload {
     countsByBeverage: Record<string, number>;
   };
   ownCountsByBeverage: Record<string, number>;
+  challengeHighlights?: {
+    leader: { name: string; emoji: string; count: number } | null;
+    quietest: { name: string; emoji: string; count: number } | null;
+  };
+  autoBingo?: {
+    five_same: boolean;
+    ten_waters: boolean;
+    zero_alcohol: boolean;
+    four_distinct: boolean;
+  };
   recentFeed: FeedItem[];
   lastOwnRegistration: { id: string; beverage_id: string; created_at: string } | null;
   isSimulation: boolean;
@@ -67,6 +78,29 @@ interface UserProfile {
 
 const EMOJI_OPTIONS = ['🪩', '🥂', '🔥', '⚡', '😎', '🧠', '📊', '💻', '✨', '🎧', '🚀', '🧉'];
 const PROFILE_STORAGE_KEY = 'ba_after_hours_profile_v2';
+
+const BINGO_CELLS = [
+  { id: 'five_same', label: 'Alguien llegó a 5 del mismo trago', auto: true },
+  { id: 'talk_work', label: 'Alguien habló de un ticket / laburo', auto: false },
+  { id: 'ten_waters', label: '10+ Agüitas del equipo', auto: true },
+  { id: 'see_monday', label: 'Sonó "esto lo vemos el lunes"', auto: false },
+  { id: 'group_photo', label: 'Foto grupal sacada', auto: false },
+  { id: 'lost_cup', label: 'Alguien perdió su vaso', auto: false },
+  { id: 'zero_alcohol', label: 'Alguien tomó solo Agüita', auto: true },
+  { id: 'change_music', label: 'Alguien pidió cambiar la música', auto: false },
+  { id: 'four_distinct', label: 'Alguien probó 4+ tragos distintos', auto: true },
+] as const;
+
+const BINGO_LINES = [
+  [0, 1, 2],
+  [3, 4, 5],
+  [6, 7, 8],
+  [0, 3, 6],
+  [1, 4, 7],
+  [2, 5, 8],
+  [0, 4, 8],
+  [2, 4, 6],
+];
 
 function getOrCreateSessionId(): string {
   const key = 'ba_after_hours_session_id';
@@ -180,21 +214,21 @@ export default function EventClient({
   const [draftEmoji, setDraftEmoji] = useState<string>('🪩');
   const [onboardingStep, setOnboardingStep] = useState<0 | 1 | 2 | 3>(0);
 
-  // Upcoming Events desplegable
+  // Upcoming Events y Alerta 23:00
   const [agendaOpen, setAgendaOpen] = useState<boolean>(false);
+  const [alertDismissed, setAlertDismissed] = useState<boolean>(false);
 
   // Dynamic Island toast
   const [toast, setToast] = useState<{ text: string; sub?: string; canUndo?: boolean } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Mensajes rotativos sin repetición consecutiva
+  // Mensajes rotativos
   const [ambienteMsg, setAmbienteMsg] = useState<string>('');
   const [hourlyMsg, setHourlyMsg] = useState<string>('');
   const [photoMsg, setPhotoMsg] = useState<string>('');
   const lastWaterMsg = useRef<string | null>(null);
   const [now, setNow] = useState<Date>(() => (simTimeIso ? new Date(simTimeIso) : new Date()));
 
-  // Bloquear scroll del fondo cuando el modal está abierto
   useEffect(() => {
     if (onboardingStep > 0) {
       const prev = document.body.style.overflow;
@@ -242,7 +276,6 @@ export default function EventClient({
     }
   }, [fetchState]);
 
-  // Reloj en vivo (si no hay hora simulada fija)
   useEffect(() => {
     if (simTimeIso) {
       setNow(new Date(simTimeIso));
@@ -302,7 +335,6 @@ export default function EventClient({
     [now, data?.event.timezone]
   );
 
-  // Rotación de mensajes cada 75s sin repetir consecutivamente
   useEffect(() => {
     const rotate = () => {
       setAmbienteMsg((prev) => pickNextNonRepeating(ambiente.messages, prev));
@@ -411,6 +443,17 @@ export default function EventClient({
     }
   }
 
+  async function toggleBingoCell(cellId: string, nextChecked: boolean) {
+    const res = await fetch('/api/bingo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventToken: token, cellId, checked: nextChecked }),
+    });
+    if (res.ok && sessionId) {
+      await fetchState(sessionId);
+    }
+  }
+
   const beverageMap = useMemo(() => {
     const map = new Map<string, Beverage>();
     for (const b of data?.beverages ?? []) map.set(b.id, b);
@@ -421,6 +464,29 @@ export default function EventClient({
     () => getPersonalIdentity(data?.ownCountsByBeverage ?? {}, data?.beverages ?? []),
     [data?.ownCountsByBeverage, data?.beverages]
   );
+
+  // Estado combinado del Bingo (4 automáticas + 5 sociales)
+  const bingoResolved = useMemo(() => {
+    const manual = data?.event.bingo_state ?? {};
+    const auto = data?.autoBingo ?? {
+      five_same: false,
+      ten_waters: false,
+      zero_alcohol: false,
+      four_distinct: false,
+    };
+
+    const checked = BINGO_CELLS.map((cell) => {
+      if (cell.auto) {
+        return Boolean(auto[cell.id as keyof typeof auto]);
+      }
+      return Boolean(manual[cell.id]);
+    });
+
+    const completedLines = BINGO_LINES.filter((line) => line.every((idx) => checked[idx])).length;
+    const isFullBingo = checked.every(Boolean);
+
+    return { checked, completedLines, isFullBingo };
+  }, [data?.event.bingo_state, data?.autoBingo]);
 
   const distribution = useMemo(() => {
     if (!data) return [];
@@ -490,10 +556,16 @@ export default function EventClient({
   }
 
   const timeInfo = getBuenosAiresTimeParts(now, data.event.timezone);
+  const show23Alert =
+    !alertDismissed &&
+    (timeInfo.hour === 23 || simMode) &&
+    Boolean(data.challengeHighlights?.leader);
+
+  const wrappedAvailable =
+    simMode || now.getTime() >= new Date(data.event.official_end).getTime();
 
   return (
     <main className="ba-app mx-auto max-w-md px-4 pb-16 pt-4">
-      {/* Tipografía editorial + mono para salir del look genérico */}
       <style jsx global>{`
         @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;600&display=swap');
         .font-display {
@@ -534,7 +606,7 @@ export default function EventClient({
         </div>
       )}
 
-      {/* Modal de Onboarding Interactivo (3 pasos, sin scroll de fondo) */}
+      {/* Modal de Onboarding Interactivo (3 pasos) */}
       {onboardingStep > 0 && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md">
           <div className="glass-card max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/15 bg-slate-950/95 p-5 shadow-2xl">
@@ -648,7 +720,7 @@ export default function EventClient({
                     <span className="text-lg leading-none">📊</span>
                     <span>
                       <strong className="text-white">BA Wrapped 2026:</strong> a la 01:00 se
-                      desbloquea el resumen final con el trago rey y el pico de la noche.
+                      desbloquea el resumen final con el trago rey y la hora más intensa.
                     </span>
                   </li>
                 </ul>
@@ -700,7 +772,7 @@ export default function EventClient({
         </div>
       )}
 
-      {/* Header limpio con perfil y ayuda */}
+      {/* Header */}
       <header className="mb-3 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="font-display truncate text-lg font-extrabold tracking-tight text-white">
@@ -719,7 +791,6 @@ export default function EventClient({
               setOnboardingStep(1);
             }}
             className="glass-card flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-white/15"
-            title="Editar tu nombre y emoji"
           >
             <span>{profile.emoji || '🪩'}</span>
             <span className="max-w-[84px] truncate">{profile.name || 'Sumarte'}</span>
@@ -729,14 +800,13 @@ export default function EventClient({
             onClick={() => setOnboardingStep(2)}
             className="font-data glass-card flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold text-white/70 hover:bg-white/15 hover:text-white"
             aria-label="Cómo funciona"
-            title="Cómo funciona"
           >
             ?
           </button>
         </div>
       </header>
 
-      {/* Upcoming Events — Píldora compacta de 1 línea desplegable */}
+      {/* Upcoming Events + Acceso a BA Wrapped */}
       {nextMilestone && (
         <section className="mb-4">
           <button
@@ -764,17 +834,26 @@ export default function EventClient({
                     <span className="font-data text-[11px] text-white/50">{item.time}</span>
                     <span className="text-white/90">{item.title}</span>
                   </div>
-                  <span
-                    className={`font-data rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                      item.status === 'Disponible'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : item.status === 'Completado'
-                        ? 'bg-white/10 text-white/45'
-                        : 'bg-sky-500/15 text-sky-300'
-                    }`}
-                  >
-                    {item.countdown || item.status}
-                  </span>
+                  {item.id === 'wrapped' && wrappedAvailable ? (
+                    <Link
+                      href={`/e/${token}/wrapped${simMode ? '?sim=1' : ''}`}
+                      className="font-data rounded-full bg-sky-400 px-2.5 py-0.5 text-[10px] font-bold text-slate-950"
+                    >
+                      Ver Wrapped →
+                    </Link>
+                  ) : (
+                    <span
+                      className={`font-data rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        item.status === 'Disponible'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : item.status === 'Completado'
+                          ? 'bg-white/10 text-white/45'
+                          : 'bg-sky-500/15 text-sky-300'
+                      }`}
+                    >
+                      {item.countdown || item.status}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -782,7 +861,38 @@ export default function EventClient({
         </section>
       )}
 
-      {/* Banner de Foto grupal con contexto claro */}
+      {/* ALERTA GLOBAL 23:00 */}
+      {show23Alert && data.challengeHighlights?.leader && (
+        <section className="mb-4 rounded-3xl border border-rose-400/40 bg-gradient-to-br from-rose-500/20 to-amber-500/15 p-4 shadow-lg">
+          <div className="flex items-center justify-between">
+            <span className="font-data text-[10px] font-bold uppercase tracking-widest text-rose-200">
+              🚨 Alerta de las 23:00
+            </span>
+            <button
+              onClick={() => setAlertDismissed(true)}
+              className="text-[11px] text-white/60 hover:text-white"
+            >
+              Ocultar ✕
+            </button>
+          </div>
+          <div className="mt-2 space-y-2 text-xs text-white/90">
+            <p>
+              💧 <strong>{data.challengeHighlights.leader.emoji} {data.challengeHighlights.leader.name}</strong>{' '}
+              lidera la noche ({data.challengeHighlights.leader.count}): le toca una{' '}
+              <strong>Agüita obligatoria</strong>.
+            </p>
+            {data.challengeHighlights.quietest &&
+              data.challengeHighlights.quietest.name !== data.challengeHighlights.leader.name && (
+                <p>
+                  🥃 <strong>{data.challengeHighlights.quietest.emoji} {data.challengeHighlights.quietest.name}</strong>{' '}
+                  viene muy tranqui: le toca un <strong>shot</strong> para ponerse al día.
+                </p>
+              )}
+          </div>
+        </section>
+      )}
+
+      {/* Banner de Foto grupal */}
       {photoBanner && (
         <section className="mb-4 rounded-2xl border border-indigo-400/35 bg-indigo-500/15 px-4 py-3">
           <p className="font-display text-sm font-bold text-indigo-100">📸 Momento foto grupal</p>
@@ -795,7 +905,7 @@ export default function EventClient({
         </section>
       )}
 
-      {/* NIVEL 1 — FOCO PRINCIPAL: Ambiente + Identidad Grupal y Personal */}
+      {/* NIVEL 1 — FOCO PRINCIPAL */}
       <section className="glass-card mb-5 rounded-3xl p-5">
         <div className="font-data flex items-center justify-between text-[10px] uppercase tracking-widest text-white/45">
           <span>Ambiente del equipo</span>
@@ -807,7 +917,6 @@ export default function EventClient({
         </h2>
         <p className="mt-1 text-sm text-white/75">{ambienteMsg || ambiente.messages[0]}</p>
 
-        {/* Identidad del equipo + Tu identidad personal lado a lado */}
         <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
           <div className="rounded-2xl bg-white/5 px-3.5 py-2.5">
             <p className="font-data text-[10px] uppercase tracking-wider text-sky-300/80">
@@ -830,7 +939,6 @@ export default function EventClient({
           </div>
         </div>
 
-        {/* Contadores limpios */}
         <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/10 pt-3">
           <div>
             <p className="font-data text-[10px] uppercase tracking-wider text-white/45">
@@ -851,7 +959,7 @@ export default function EventClient({
         </div>
       </section>
 
-      {/* NIVEL 2 — ACCIÓN PRINCIPAL (zona del pulgar) */}
+      {/* NIVEL 2 — ACCIÓN PRINCIPAL */}
       <section className="mb-6">
         <div className="mb-2.5 flex items-end justify-between px-1">
           <div>
@@ -900,7 +1008,55 @@ export default function EventClient({
         </div>
       </section>
 
-      {/* NIVEL 3 — CONTEXTO SECUNDARIO: Feed en vivo + Distribución */}
+      {/* BINGO BA 3×3 */}
+      <section className="glass-card mb-5 rounded-3xl p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h3 className="font-display text-base font-bold text-white">🎯 Bingo BA</h3>
+            <p className="text-[11px] text-white/50">
+              Línea = brindis grupal · Cartón lleno = shot para todos
+            </p>
+          </div>
+          <span className="font-data rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-sky-200">
+            {bingoResolved.checked.filter(Boolean).length}/9
+          </span>
+        </div>
+
+        {bingoResolved.isFullBingo ? (
+          <div className="mb-3 rounded-2xl border border-amber-400/50 bg-amber-500/20 px-3.5 py-2.5 text-xs font-semibold text-amber-100">
+            🏆 ¡BINGO COMPLETO! Shot para todo el equipo.
+          </div>
+        ) : bingoResolved.completedLines > 0 ? (
+          <div className="mb-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-semibold text-emerald-100">
+            🚨 ¡LÍNEA EN EL BINGO! ({bingoResolved.completedLines}) — Brindis grupal obligatorio.
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-3 gap-2">
+          {BINGO_CELLS.map((cell, idx) => {
+            const isChecked = bingoResolved.checked[idx];
+            return (
+              <button
+                key={cell.id}
+                disabled={cell.auto}
+                onClick={() => toggleBingoCell(cell.id, !isChecked)}
+                className={`flex min-h-[76px] flex-col justify-between rounded-2xl border p-2 text-left text-[10px] leading-tight transition ${
+                  isChecked
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-white'
+                    : 'border-white/10 bg-white/[0.04] text-white/75 hover:bg-white/10'
+                }`}
+              >
+                <span className="font-medium">{cell.label}</span>
+                <span className="font-data mt-1 text-[9px] uppercase tracking-wider opacity-70">
+                  {isChecked ? '✓ Listo' : cell.auto ? 'Auto' : 'Tocar'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* NIVEL 3 — FEED EN VIVO */}
       <section className="glass-card mb-4 rounded-3xl p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <span className="font-data text-[10px] font-semibold uppercase tracking-widest text-emerald-300/80">
