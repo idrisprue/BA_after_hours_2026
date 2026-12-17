@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
 
 interface Beverage {
@@ -153,6 +152,8 @@ export default function WrappedPage() {
     return list.slice(0, 4);
   }, [data, waterPct]);
 
+  const backHref = `/e/${token}${sim ? '?sim=1' : ''}`;
+
   if (!data) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-slate-950 p-6 text-white">
@@ -208,12 +209,12 @@ export default function WrappedPage() {
       <div className="pointer-events-none absolute -left-20 top-16 h-64 w-64 animate-pulse rounded-full bg-fuchsia-500/20 blur-3xl" />
       <div className="pointer-events-none absolute -right-20 bottom-20 h-72 w-72 animate-pulse rounded-full bg-sky-400/20 blur-3xl" />
 
-      {/* Zonas táctiles izquierda/derecha */}
-      <div className="absolute inset-y-20 left-0 z-10 w-1/3" onClick={prevSlide} />
-      <div className="absolute inset-y-20 right-0 z-10 w-2/3" onClick={nextSlide} />
+      {/* Zonas táctiles izquierda/derecha (alejadas del header y footer) */}
+      <div className="absolute inset-y-28 left-0 z-10 w-1/3" onClick={prevSlide} />
+      <div className="absolute inset-y-28 right-0 z-10 w-2/3" onClick={nextSlide} />
 
       {/* Header + Barras tipo Stories */}
-      <header className="relative z-20">
+      <header className="relative z-30">
         <div className="mb-4 flex gap-1.5">
           {Array.from({ length: totalSlides }).map((_, idx) => (
             <div key={idx} className="h-1 flex-1 overflow-hidden rounded-full bg-white/20">
@@ -227,12 +228,12 @@ export default function WrappedPage() {
         </div>
         <div className="flex items-center justify-between text-xs text-white/70">
           <span className="font-data uppercase tracking-widest">BA WRAPPED 2026</span>
-          <Link
-            href={`/e/${token}${sim ? '?sim=1' : ''}`}
+          <a
+            href={backHref}
             className="rounded-full bg-white/15 px-3 py-1 font-medium text-white backdrop-blur-md hover:bg-white/25"
           >
             Cerrar ✕
-          </Link>
+          </a>
         </div>
       </header>
 
@@ -392,7 +393,7 @@ export default function WrappedPage() {
       </section>
 
       {/* Footer de navegación */}
-      <footer className="relative z-20 flex items-center justify-between gap-3">
+      <footer className="relative z-30 flex items-center justify-between gap-3">
         <button
           disabled={slide === 0}
           onClick={prevSlide}
@@ -408,12 +409,12 @@ export default function WrappedPage() {
             Siguiente →
           </button>
         ) : (
-          <Link
-            href={`/e/${token}${sim ? '?sim=1' : ''}`}
+          <a
+            href={backHref}
             className="flex-1 rounded-2xl bg-sky-400 py-3 text-center text-sm font-bold text-slate-950"
           >
             Volver a la fiesta
-          </Link>
+          </a>
         )}
       </footer>
     </main>
