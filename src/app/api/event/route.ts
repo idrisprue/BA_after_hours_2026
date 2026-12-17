@@ -78,13 +78,14 @@ export async function GET(req: NextRequest) {
       if (b?.is_water) totalWater += 1;
       else if (b?.is_alcoholic) totalAlcoholic += 1;
 
-      const cur = sessionStats.get(r.session_id) ?? {
-        name: r.user_name || 'Alguien del equipo',
-        emoji: r.user_emoji || '🪩',
-        alcoholic: 0,
-        water: 0,
-        byBev: {},
-      };
+   const cur = sessionStats.get(r.session_id) ?? {
+     name: r.user_name || 'Alguien del equipo',
+     emoji: r.user_emoji || '🪩',
+     alcoholic: 0,
+     water: 0,
+     byBev: {} as Record<string, number>,
+   };
+
       if (r.user_name && cur.name === 'Alguien del equipo') cur.name = r.user_name;
       if (r.user_emoji && cur.emoji === '🪩') cur.emoji = r.user_emoji;
 
