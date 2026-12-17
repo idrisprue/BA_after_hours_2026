@@ -55,18 +55,63 @@ export async function GET(req: NextRequest) {
     const ownCountsByBeverage: Record<string, number> = {};
     let totalAlcoholic = 0;
     let totalWater = 0;
-    const uniqueSessions = new Set<string>();
+
+    // Métricas por sesión para Alerta 23:00 y Bingo automático
+    const sessionStats = new Map<
+      string,
+      {
+        name: string;
+        emoji: string;
+        alcoholic: number;
+        water: number;
+        byBev: Record<string, number>;
+      }
+    >();
 
     for (const r of activeRegs) {
       countsByBeverage[r.beverage_id] = (countsByBeverage[r.beverage_id] ?? 0) + 1;
       if (sessionId && r.session_id === sessionId) {
         ownCountsByBeverage[r.beverage_id] = (ownCountsByBeverage[r.beverage_id] ?? 0) + 1;
       }
-      uniqueSessions.add(r.session_id);
+
       const b = bevMap.get(r.beverage_id);
       if (b?.is_water) totalWater += 1;
       else if (b?.is_alcoholic) totalAlcoholic += 1;
+
+      const cur = sessionStats.get(r.session_id) ?? {
+        name: r.user_name || 'Alguien del equipo',
+        emoji: r.user_emoji || '🪩',
+        alcoholic: 0,
+        water: 0,
+        byBev: {},
+      };
+      if (r.user_name && cur.name === 'Alguien del equipo') cur.name = r.user_name;
+      if (r.user_emoji && cur.emoji === '🪩') cur.emoji = r.user_emoji;
+
+      if (b?.is_water) {
+        cur.water += 1;
+      } else if (b?.is_alcoholic) {
+        cur.alcoholic += 1;
+        cur.byBev[r.beverage_id] = (cur.byBev[r.beverage_id] ?? 0) + 1;
+      }
+      sessionStats.set(r.session_id, cur);
     }
+
+    const sessionsArr = Array.from(sessionStats.values());
+    const sortedByAlc = [...sessionsArr].sort((a, b) => b.alcoholic - a.alcoholic);
+
+    const leader = sortedByAlc.find((s) => s.alcoholic > 0) ?? null;
+    const quietest =
+      sortedByAlc.length > 1
+        ? [...sessionsArr].sort((a, b) => a.alcoholic - b.alcoholic)[0]
+        : null;
+
+    const autoBingo = {
+      five_same: sessionsArr.some((s) => Object.values(s.byBev).some((c) => c >= 5)),
+      ten_waters: totalWater >= 10,
+      zero_alcohol: sessionsArr.some((s) => s.water >= 1 && s.alcoholic === 0),
+      four_distinct: sessionsArr.some((s) => Object.keys(s.byBev).length >= 4),
+    };
 
     const lastOwnRegistration = sessionId
       ? activeRegs.find((r) => r.session_id === sessionId) ?? null
@@ -94,16 +139,22 @@ export async function GET(req: NextRequest) {
         current_identity_code: isSimulation ? event.sim_identity_code : event.current_identity_code,
         current_identity_label: isSimulation ? event.sim_identity_label : event.current_identity_label,
         current_identity_reason: isSimulation ? event.sim_identity_reason : event.current_identity_reason,
+        bingo_state: (event.bingo_state as Record<string, boolean>) ?? {},
       },
       beverages: beverages ?? [],
       stats: {
         totalAlcoholic,
         totalWater,
         totalValid: totalAlcoholic + totalWater,
-        activeSessions: uniqueSessions.size,
+        activeSessions: sessionStats.size,
         countsByBeverage,
       },
       ownCountsByBeverage,
+      challengeHighlights: {
+        leader: leader ? { name: leader.name, emoji: leader.emoji, count: leader.alcoholic } : null,
+        quietest: quietest ? { name: quietest.name, emoji: quietest.emoji, count: quietest.alcoholic } : null,
+      },
+      autoBingo,
       recentFeed,
       lastOwnRegistration,
       isSimulation,
